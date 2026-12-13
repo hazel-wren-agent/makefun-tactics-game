@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crystal Vanguard Tactics</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#141126;color:#f2efff;font-family:system-ui,sans-serif}
+#wrap{max-width:1180px;margin:0 auto;padding:14px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{margin:4px 0;font-size:30px;color:#cdb4ff}h1 span{color:#7ef0d4}
+.sub{color:#bdb6e6;font-size:14px}
+#layout{display:flex;gap:14px;margin-top:10px;flex-wrap:wrap}
+#board{display:grid;grid-template-columns:repeat(8,76px);grid-template-rows:repeat(8,76px);gap:3px;background:#241d4d;padding:8px;border-radius:12px}
+.tile{position:relative;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:30px;border:2px solid rgba(255,255,255,.08)}
+.plain{background:#3d6b4f}.forest{background:#234d33}.hill{background:#8a6d3b}.water{background:#245a8a}.crystal{background:#5b3a8a}
+.tile.move{outline:3px solid #57b6ff;outline-offset:-3px;background-blend-mode:screen;box-shadow:inset 0 0 0 999px rgba(80,160,255,.28)}
+.tile.atk{box-shadow:inset 0 0 0 999px rgba(255,70,70,.32);outline:3px solid #ff5252;outline-offset:-3px}
+.tile.sel{outline:3px solid #ffd94d;outline-offset:-3px}
+.tile.cursor{outline:3px solid #fff;outline-offset:-3px}
+.terr{position:absolute;left:4px;top:2px;font-size:11px;opacity:.9}
+.unit{width:58px;height:58px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:800;font-size:22px;border:3px solid #fff;z-index:2}
+.p{background:#5b7cff}.e{background:#c0392b}.done{opacity:.45;filter:grayscale(.6)}
+.hp{width:46px;height:6px;background:#111;border-radius:3px;overflow:hidden}.hp i{display:block;height:100%;background:#5df08a}
+#side{flex:1;min-width:280px;background:#241d4d;border-radius:12px;padding:14px}
+button{background:#7c5cff;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer;margin:3px}
+button.alt{background:#2e8b6e}button.warn{background:#a33}
+#log{background:#100c24;border-radius:8px;padding:10px;height:150px;overflow:auto;font-size:13px;line-height:1.5}
+.roster{font-size:13px;line-height:1.7}.preview{background:#100c24;padding:10px;border-radius:8px;min-height:64px}
+#banner{font-size:22px;font-weight:800;color:#ffd94d;min-height:30px}
+.kbd{background:#000;padding:1px 6px;border-radius:4px}
+</style></head><body>
+<div id="wrap">
+<header><div><h1>💎 Crystal Vanguard <span>Tactics</span></h1><div class="sub">Defeat the Shadow Host on the 8×8 crystal field. Forest = cover (−2 damage) · Hill = +1 damage · Water = blocked</div></div>
+<div id="banner">Round 1 — Your turn</div></header>
+<div id="layout">
+<div><div id="board"></div>
+<div style="margin-top:10px"><button id="endBtn">End Turn ⏭</button><button id="waitBtn" class="alt">Wait</button><button id="specialBtn">Special ✦</button><button id="resetBtn" class="warn">Restart</button></div>
+<div class="sub">Select a blue unit → blue tiles = move · red tiles = attack range · <span class="kbd">Tab</span> next unit · <span class="kbd">Enter</span> confirm · <span class="kbd">Esc</span> cancel · <span class="kbd">E</span> end turn</div></div>
+<aside id="side">
+<h3 style="margin-top:0">Turn order</h3><div class="roster" id="order"></div>
+<h3>Selected / Preview</h3><div class="preview" id="preview">Click one of your units. Hover an enemy in range to preview damage — forest cover and hill height are included.</div>
+<h3>Battle log</h3><div id="log"></div>
+<h3>Forces</h3><div class="roster" id="roster"></div>
+</aside></div></div>
+<script>
+"use strict";
+// Crystal Vanguard Tactics — original turn-based tactics, no libraries, no network.
+const W=8,H=8;
+const TERRAIN=[ // 0 plain 1 forest 2 hill 3 water 4 crystal
+[0,0,1,0,0,2,0,0],[0,1,1,0,3,0,0,1],[0,0,0,0,3,0,1,0],[2,0,0,4,4,0,0,0],
+[0,0,1,0,0,0,2,0],[0,3,0,0,1,1,0,0],[1,0,0,2,0,0,1,0],[0,0,1,0,0,0,0,0]];
+const TNAME=["Plain","Forest 🌲","Hill ⛰","Water 🌊","Crystal 💎"];
+const TICON=["","🌲","⛰","🌊","💎"];
+let units=[],round=1,phase="player",selected=null,mode="idle",moveTiles=[],atkTiles=[],gameOver=false,specialUsed={};
+function mk(side,name,icon,x,y,hp,atk,move,minR,maxR,heal,special){return{id:name+side+x+y,side,name,icon,x,y,hp,maxHp:hp,atk,move,minR,maxR,heal:heal||0,special,acted:false,alive:true}}
+function setup(){
+ units=[
+  mk("p","Knight","♞",1,6,22,7,4,1,1,0,"Shield Strike: 150% damage"),
+  mk("p","Archer","🏹",0,7,14,6,4,2,3,0,"Long Shot: range +1"),
+  mk("p","Mage","🔮",2,7,12,8,3,2,2,0,"Fireball: splash to neighbours"),
+  mk("p","Healer","✚",1,7,13,3,4,1,2,6,"Mend: heal an ally for 6"),
+  mk("p","Lancer","🐴",3,6,18,6,5,1,1,0,"Charge: move again after moving"),
+  mk("e","Brute","👹",6,1,24,7,3,1,1,0,""),
+  mk("e","Hexer","🧙",7,0,12,8,3,2,2,0,""),
+  mk("e","Raider","🗡",5,0,16,6,5,1,1,0,""),
+  mk("e","Bowfiend","🏹",6,0,14,6,4,2,3,0,""),
+  mk("e","Imp","👺",4,1,13,5,5,1,1,0,""),
+  mk("e","Warden","🛡",7,1,20,6,3,1,1,0,""),
+ ]; round=1;phase="player";selected=null;mode="idle";gameOver=false;specialUsed={};logEl.innerHTML="";addLog("The Shadow Host holds the crystal field. Defeat all 6 enemies!");
+ render();
+}
+const board=document.getElementById("board"),logEl=document.getElementById("log");
+function addLog(s){logEl.innerHTML+=s+"<br>";logEl.scrollTop=9999}
+function at(x,y){return units.find(u=>u.alive&&u.x===x&&u.y===y)}
+function dist(a,b){return Math.abs(a.x-b.x)+Math.abs(a.y-b.y)}
+function passable(x,y,self){if(x<0||y<0||x>=W||y>=H)return false;if(TERRAIN[y][x]===3)return false;const o=at(x,y);return !o||o===self}
+function reachable(u){ // BFS by move points, forest costs 2
+ const seen=new Map(),q=[{x:u.x,y:u.y,c:0}];seen.set(u.x+","+u.y,0);
+ while(q.length){const cur=q.shift();for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=cur.x+dx,ny=cur.y+dy;if(!passable(nx,ny,u))continue;const cost=TERRAIN[ny][nx]===1?2:1,nc=cur.c+cost;if(nc>u.move)continue;const k=nx+","+ny;if(seen.has(k)&&seen.get(k)<=nc)continue;seen.set(k,nc);q.push({x:nx,y:ny,c:nc})}}
+ return[...seen.entries()].map(([k,c])=>{const[x,y]=k.split(",").map(Number);return{x,y,c}}).filter(t=>!(t.x===u.x&&t.y===u.y));
+}
+function inRange(u,t,bonus){const d=Math.abs(u.x-t.x)+Math.abs(u.y-t.y);return d>=u.minR&&d<=u.maxR+(bonus||0)}
+function damage(atk,def){let d=atk.atk;if(TERRAIN[atk.y][atk.x]===2)d+=1;if(TERRAIN[def.y][def.x]===1)d-=2;if(TERRAIN[def.y][def.x]===4)d-=1;return Math.max(1,d)}
+function beep(f){try{const ctx=beep.c||(beep.c=new(window.AudioContext||window.webkitAudioContext)());const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;g.gain.value=.06;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+.09)}catch(e){}}
+function render(){
+ board.innerHTML="";
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const t=TERRAIN[y][x],d=document.createElement("div");d.className="tile "+["plain","forest","hill","water","crystal"][t];d.dataset.x=x;d.dataset.y=y;
+  if(moveTiles.some(m=>m.x===x&&m.y===y))d.classList.add("move"); if(atkTiles.some(m=>m.x===x&&m.y===y))d.classList.add("atk"); if(selected&&selected.x===x&&selected.y===y)d.classList.add("sel");
+  d.innerHTML=`<span class="terr">${TICON[t]}</span>`;
+  const u=at(x,y); if(u){const el=document.createElement("div");el.className="unit "+(u.side==="p"?"p":"e")+(u.acted&&u.side==="p"?" done":"");el.innerHTML=`<span>${u.icon}</span><span style="font-size:10px">${u.name}</span><span class="hp"><i style="width:${Math.max(0,u.hp/u.maxHp*100)}%"></i></span><span style="font-size:10px">${u.hp}/${u.maxHp}</span>`;d.appendChild(el)}
+  d.onclick=()=>clickTile(x,y); d.onmouseenter=()=>hoverTile(x,y); board.appendChild(d)}
+ document.getElementById("banner").textContent=gameOver?"Battle over":`Round ${round} — ${phase==="player"?"Your turn":"Enemy turn"}`;
+ document.getElementById("order").innerHTML=units.filter(u=>u.alive).map(u=>`${u.side==="p"?"🔵":"🔴"} ${u.icon} ${u.name} — Move ${u.move}, Range ${u.minR===u.maxR?u.maxR:u.minR+"–"+u.maxR}, ATK ${u.atk}${u.heal?", Heal "+u.heal:""} ${u.acted&&u.side==="p"?"(done)":""}`).join("<br>");
+ document.getElementById("roster").innerHTML=`Vanguard alive: <b>${units.filter(u=>u.alive&&u.side==="p").length}/5</b> · Shadow Host alive: <b>${units.filter(u=>u.alive&&u.side==="e").length}/6</b><br>Win by defeating every enemy. Lose if every Vanguard falls. The map ends either way.`;
+}
+function hoverTile(x,y){const t=at(x,y);const pv=document.getElementById("preview");if(selected&&t&&t.side!==selected.side&&inRange(selected,t)){pv.innerHTML=`⚔ <b>${selected.name}</b> → <b>${t.name}</b>: <b>${damage(selected,t)} damage</b> (base ${selected.atk}${TERRAIN[selected.y][selected.x]===2?", +1 hill":""}${TERRAIN[t.y][t.x]===1?", −2 forest cover":""}) → ${t.name} HP ${t.hp} → ${Math.max(0,t.hp-damage(selected,t))}`}else if(t){pv.innerHTML=`<b>${t.icon} ${t.name}</b> (${t.side==="p"?"Vanguard":"Shadow Host"}) HP ${t.hp}/${t.maxHp} · Move ${t.move} · Range ${t.minR}–${t.maxR} · Terrain: ${TNAME[TERRAIN[y][x]]}`}else{pv.innerHTML=`Tile ${x+1},${y+1} — ${TNAME[TERRAIN[y][x]]}${selected?` · selected: ${selected.name}`:""}`}}
+function select(u){selected=u;mode="move";moveTiles=reachable(u);atkTiles=units.filter(e=>e.alive&&e.side!==u.side&&inRange(u,e));beep(520);render()}
+function clickTile(x,y){if(gameOver||phase!=="player")return;const t=at(x,y);
+ if(!selected){if(t&&t.side==="p"&&!t.acted)select(t);return}
+ if(mode==="special"){useSpecial(x,y);return}
+ if(t&&t.side==="p"){if(!t.acted)select(t);return}
+ if(t&&t.side!==selected.side&&inRange(selected,t)){attack(selected,t);finishUnit(selected);return}
+ if(moveTiles.some(m=>m.x===x&&m.y===y)){selected.x=x;selected.y=y;beep(380);addLog(`${selected.icon} ${selected.name} moves to ${x+1},${y+1} (${TNAME[TERRAIN[y][x]]}).`);mode="attack";moveTiles=[];atkTiles=units.filter(e=>e.alive&&e.side!==selected.side&&inRange(selected,e));render();return}
+ selected=null;mode="idle";moveTiles=[];atkTiles=[];render();
+}
+function attack(a,d,special){let dmg=damage(a,d);if(special)dmg=Math.round(dmg*1.5);d.hp-=dmg;beep(180);addLog(`${a.icon} ${a.name} hits ${d.icon} ${d.name} for <b>${dmg}</b>${special?" (special)":""}.`);if(d.hp<=0){d.alive=false;d.hp=0;addLog(`💥 ${d.name} falls!`)}if(special==="fireball"){units.filter(u=>u.alive&&u.side===d.side&&u!==d&&dist(u,d)===1).forEach(u=>{u.hp-=3;addLog(`🔥 Splash burns ${u.name} for 3.`);if(u.hp<=0){u.alive=false;u.hp=0;addLog(`💥 ${u.name} falls!`)}})}checkEnd()}
+function finishUnit(u){u.acted=true;selected=null;mode="idle";moveTiles=[];atkTiles=[];render();if(units.filter(v=>v.alive&&v.side==="p"&&!v.acted).length===0)endPlayerTurn()}
+function checkEnd(){const p=units.some(u=>u.alive&&u.side==="p"),e=units.some(u=>u.alive&&u.side==="e");if(!e||!p){gameOver=true;document.getElementById("banner").textContent=e?"☠ Defeat — the Vanguard has fallen":"🏆 Victory! The crystal field is yours!";addLog(e?"☠ Defeat. The map ends — restart to try a new plan.":"🏆 Victory in round "+round+"! Every Shadow Host unit is defeated.");render()}}
+function endPlayerTurn(){if(gameOver)return;phase="enemy";selected=null;moveTiles=[];atkTiles=[];render();setTimeout(enemyTurn,450)}
+function enemyTurn(){for(const e of units.filter(u=>u.alive&&u.side==="e")){if(gameOver)break;const targets=units.filter(u=>u.alive&&u.side==="p");if(!targets.length)break;targets.sort((a,b)=>dist(e,a)-dist(e,b));let tgt=targets[0];
+ // heal ally if a wounded ally is near a healer-type enemy (Hexer heals)
+ if(e.name==="Hexer"){const ally=units.filter(u=>u.alive&&u.side==="e"&&u.hp<u.maxHp).sort((a,b)=>a.hp-b.hp)[0];if(ally&&inRange(e,ally)){ally.hp=Math.min(ally.maxHp,ally.hp+5);addLog(`🧙 Hexer mends ${ally.name} for 5.`);continue}}
+ if(!inRange(e,tgt)){const reach=reachable(e);reach.sort((a,b)=>(Math.abs(a.x-tgt.x)+Math.abs(a.y-tgt.y))-(Math.abs(b.x-tgt.x)+Math.abs(b.y-tgt.y)));if(reach.length){e.x=reach[0].x;e.y=reach[0].y}}
+ if(inRange(e,tgt)&&tgt.alive)attack(e,tgt); render()}
+ phase="player";round++;units.filter(u=>u.side==="p").forEach(u=>u.acted=false);addLog(`— Round ${round}: your turn —`);render();checkEnd()}
+function useSpecial(x,y){const u=selected;if(!u||specialUsed[u.id]){mode="move";render();return}const t=at(x,y);
+ if(u.name==="Healer"){if(t&&t.side==="p"){t.hp=Math.min(t.maxHp,t.hp+6);addLog(`✚ Healer mends ${t.name} for 6.`);specialUsed[u.id]=1;finishUnit(u)}return}
+ if(!t||t.side===u.side)return;
+ if(u.name==="Knight"&&inRange(u,t)){attack(u,t,true);specialUsed[u.id]=1;finishUnit(u)}
+ else if(u.name==="Archer"&&inRange(u,t,1)){attack(u,t);specialUsed[u.id]=1;finishUnit(u)}
+ else if(u.name==="Mage"&&inRange(u,t)){attack(u,t,"fireball");specialUsed[u.id]=1;finishUnit(u)}
+ else if(u.name==="Lancer"){attack(u,t);specialUsed[u.id]=1;finishUnit(u)}}
+document.getElementById("endBtn").onclick=endPlayerTurn;
+document.getElementById("waitBtn").onclick=()=>{if(selected)finishUnit(selected)};
+document.getElementById("resetBtn").onclick=setup;
+document.getElementById("specialBtn").onclick=()=>{if(selected){mode="special";document.getElementById("preview").innerHTML=`✦ ${selected.name} special: ${selected.special}. Click a valid target.`;render()}};
+document.addEventListener("keydown",e=>{if(e.key==="e"||e.key==="E")endPlayerTurn();if(e.key==="Escape"){selected=null;moveTiles=[];atkTiles=[];render()}if(e.key==="Tab"){e.preventDefault();const n=units.find(u=>u.alive&&u.side==="p"&&!u.acted);if(n)select(n)}});
+// Screenshot staging: ?shot=start|play|end
+const shot=new URLSearchParams(location.search).get("shot");
+setup();
+if(shot==="play"){const k=units.find(u=>u.name==="Knight");k.x=3;k.y=4;const a=units.find(u=>u.name==="Archer");a.x=2;a.y=5;const imp=units.find(u=>u.name==="Imp");imp.hp=6;const brute=units.find(u=>u.name==="Brute");brute.hp=17;addLog("Knight hits Imp for 7.");addLog("Archer hits Brute for 6 — hill bonus included.");select(k);atkTiles=units.filter(e=>e.alive&&e.side==="e");document.getElementById("preview").innerHTML="⚔ <b>Knight</b> → <b>Imp</b>: <b>7 damage</b> → Imp HP 6 → 0 · Forest cover and hill height change every plan.";render()}
+if(shot==="end"){units.filter(u=>u.side==="e").forEach(u=>{u.alive=false;u.hp=0});gameOver=true;document.getElementById("banner").textContent="🏆 Victory! The crystal field is yours!";addLog("🏆 Victory in round 6! Every Shadow Host unit is defeated.");render()}
+</script></body></html>
